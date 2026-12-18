@@ -408,12 +408,13 @@ table.t td.num, table.t th.num { text-align: right; }
       </div>
       <div class="scroll"><div class="body pad">
         <p style="margin:0">Deine Touren liegen privat in deinem GitHub-Repository. Damit diese Seite sie lesen und speichern darf, braucht sie einmal pro Gerät einen Zugangsschlüssel.</p>
-        <div class="card">
+        <p class="note" id="setupLinkNote" hidden style="margin:0">Füge den Zugangsschlüssel ein, den du für dein Gipfelbuch bekommen hast. <button class="linkbtn" id="setupShowSteps" type="button">Schlüssel selbst erstellen</button></p>
+        <div class="card" id="setupSteps">
           <h4>Schlüssel erstellen (einmalig, ca. 2 Minuten)</h4>
           <ol class="steps">
             <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Neuen Schlüssel auf GitHub erstellen ↗</a> (Fine-grained token)</li>
             <li>Token name: <code>Gipfelbuch</code> · Expiration: die längste Option</li>
-            <li>Repository access: <b>Only select repositories</b> → <code>gipfelbuch-daten</code></li>
+            <li>Repository access: <b>Only select repositories</b> → <code id="setupRepoName">gipfelbuch-daten</code></li>
             <li>Permissions → Repository permissions → <b>Contents</b>: <b>Read and write</b></li>
             <li><b>Generate token</b>, den Schlüssel kopieren und unten einfügen.</li>
           </ol>
@@ -423,7 +424,7 @@ table.t td.num, table.t th.num { text-align: right; }
         <label class="field" for="setupToken"><span>Zugangsschlüssel</span><input id="setupToken" type="password" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
         <button class="btn primary" id="setupGo" type="button">Verbinden</button>
         <div class="status" id="setupStatus"></div>
-        <p class="note">Tipp fürs iPhone: Seite in Safari über »Teilen« → »Zum Home-Bildschirm« ablegen. Dann bleibt die Anmeldung dauerhaft erhalten.</p>
+        <p class="note">Tipp fürs iPhone: die Seite zuerst in Safari über »Teilen« → »Zum Home-Bildschirm« ablegen, dann vom Home-Bildschirm aus öffnen und dort verbinden. Safari und Home-Bildschirm merken sich die Anmeldung getrennt; so bleibt sie dauerhaft erhalten.</p>
       </div></div>
     </section>
 
@@ -629,6 +630,8 @@ const LWS = ["", "gering", "mäßig", "erheblich", "groß", "sehr groß"];
 const OVERPASS_URLS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
 const LS = { theme: "gb-theme", token: "gb-token", repo: "gb-repo", cache: "gb-cache-v2", base: "gipfelbuch-base", gpx: "gipfelbuch-gpx-v2", alltrk: "gb-alltracks", map: "gb-map", ovl: "gb-ovl", s2: "gb-s2", s2layer: "gb-s2layer", s2id: "gb-s2id", sheet: "gb-sheet", keyImp: "gb-keys-imported", world: "gb-world", cel: "gb-celebrate" };
 const DEFAULT_REPO = "maxmm-ctrl/gipfelbuch-daten";
+// setup link for another person's book: ?repo=owner/name fills in the repository (only while the device is not connected yet)
+const LINK_REPO = (() => { try { const r = new URLSearchParams(location.search).get("repo") || ""; return /^[\w.-]+\/[\w.-]+$/.test(r) ? r : ""; } catch (e) { return ""; } })();
 const FILE = "gipfelbuch.json";
 const XLSX_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
 const XLSX_SRI = "sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw";
@@ -731,7 +734,7 @@ function armed(btn, label, ms = 4000) {
 /* ===================== state ===================== */
 const emptyData = () => ({ schema: 1, updated: "", tours: [], bucket: [], settings: { startMap: "", keys: {} } });
 const state = {
-  data: emptyData(), sha: null, token: lsGet(LS.token) || "", repo: lsGet(LS.repo) || DEFAULT_REPO,
+  data: emptyData(), sha: null, token: lsGet(LS.token) || "", repo: (lsGet(LS.token) ? lsGet(LS.repo) : "") || LINK_REPO || lsGet(LS.repo) || DEFAULT_REPO,
   lastSync: null, syncing: false, syncErr: "", view: "browse",
   sportsOff: new Set(), year: "", land: "", q: "", showPeaks: true, showRoutes: true, showBucket: true, tab: "tours", detail: null
 };
@@ -3291,12 +3294,17 @@ $("exportXlsx").addEventListener("click", async () => {
 });
 
 /* ===================== setup ===================== */
+function setupRepoName() { const n = $("setupRepo").value.trim().replace(/\/$/, "").split("/").pop(); $("setupRepoName").textContent = n || "gipfelbuch-daten"; }
 function openSetup(canGoBack) {
-  $("setupRepo").value = state.repo; $("setupToken").value = "";
+  $("setupRepo").value = state.repo; $("setupToken").value = ""; setupRepoName();
+  const viaLink = !!LINK_REPO && !state.token && state.repo === LINK_REPO;
+  $("setupLinkNote").hidden = !viaLink; $("setupSteps").hidden = viaLink;
   $("setupBack").hidden = !canGoBack; $("setupStatus").textContent = ""; $("setupStatus").classList.remove("err");
   show("setup");
 }
 $("setupBack").addEventListener("click", () => show("browse"));
+$("setupRepo").addEventListener("input", setupRepoName);
+$("setupShowSteps").addEventListener("click", () => { $("setupSteps").hidden = false; $("setupLinkNote").hidden = true; });
 $("setupGo").addEventListener("click", async () => {
   const repo = $("setupRepo").value.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\/$/, "");
   const token = $("setupToken").value.trim();

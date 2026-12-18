@@ -7,6 +7,7 @@ Persönliches Gipfel- und Tourenbuch als Web-App: topografische Karte, GPX-Auswe
 ## Benutzung
 
 - **Einrichten (einmal pro Gerät):** Fine-grained Token mit Zugriff nur auf das Datenrepository und der Berechtigung »Contents: Read and write« erstellen und in der App einfügen.
+- **Weiteres Gipfelbuch für eine andere Person:** eigenes privates Datenrepository anlegen, einen Token nur dafür erstellen und den Link `https://maxmm-ctrl.github.io/gipfelbuch/?repo=BESITZER/REPOSITORY` öffnen: das Repository ist dann schon ausgefüllt, nur der Schlüssel fehlt. Ein Gerät, das schon verbunden ist, bleibt bei seinem Buch. Am iPhone die Seite zuerst zum Home-Bildschirm hinzufügen und dort verbinden.
 - **GPX importieren:** eine oder mehrere Workout-GPX wählen. Die App berechnet Datum, Dauer, Distanz, Höhenmeter und den höchsten Punkt und schlägt Gipfel und Land vor. Mehrere Dateien lassen sich als Mehrtagestour verknüpfen oder zu einer Tour zusammenführen.
 - **Tracks:** der Track wird vereinfacht (auf etwa 5 m genau) mitgespeichert und beim Antippen einer Tour gezeigt, alle zusammen über »Karte« → »Alle Tracks«. Gehört eine GPX zu einer Tour, die schon im Gipfelbuch steht (gleicher Tag, in der Nähe), wird nur der Track ergänzt. Einzelne Tracks lassen sich auch im Formular »Tour bearbeiten« anhängen, ersetzen oder entfernen.
 - **Tour von Hand:** Formular mit Gipfelsuche und Punkt auf der Karte. Die Felder passen sich der Sportart an (z. B. Seillängen nur beim Klettern, Lawinenwarnstufe und Schnee bei Skitouren).
