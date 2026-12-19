@@ -2364,6 +2364,9 @@ async function addGpxFiles(files) {
       const { pts, name, type } = await parseTrackFile(f);
       if (pts.length < 2) throw new Error("Die Datei enthält keinen Track.");
       const a = analyzeTrack(pts);
+      // some exports (Suunto on Android) have no times at all: take the day from the share link if there is one, and say so
+      const noTime = !pts.some((q) => q.t != null);
+      if (!a.d && f.gbDate) a.d = f.gbDate;
       const it = {
         id: "g" + (++gpxSeq), file: f.name, take: true, pts, a, peaks: [], lookup: "wartet",
         d: a.d, s: guessSport(type, name, f.name), g: "", r: "", geb: "", land: "", h: a.top && a.top.ele != null ? a.top.ele : "",
@@ -2372,6 +2375,7 @@ async function addGpxFiles(files) {
         coord: a.top ? `${a.top.lat.toFixed(5)}, ${a.top.lon.toFixed(5)}` : ""
       };
       it.trk = [makeTrack(pts)].filter(Boolean);
+      it.noTime = noTime; it.dateGuess = noTime && !!a.d;
       const cands = tourCands(it);
       it.cands = cands.map((c) => c.t.id);
       it.dup = dupsOf(a.d);
@@ -2493,7 +2497,7 @@ function attachHtml(it) {
 function cardHtml(it) {
   const a = it.a;
   const facts = [
-    a.days > 1 ? `<span><b>${fmtDate(a.d)} – ${fmtDate(a.dEnd)}</b> · ${a.days} Tage</span>` : a.d && `<span><b>${fmtDate(a.d)}</b>${a.startTime ? " · Start " + a.startTime : ""}</span>`,
+    a.days > 1 ? `<span><b>${fmtDate(a.d)} – ${fmtDate(a.dEnd)}</b> · ${a.days} Tage</span>` : a.d && `<span><b>${fmtDate(a.d)}</b>${it.dateGuess ? " (geschätzt)" : a.startTime ? " · Start " + a.startTime : ""}</span>`,
     a.dur && `<span><b>${a.dur}</b> h</span>`, a.km ? `<span><b>${nf1.format(a.km)}</b> km</span>` : "",
     a.hm != null && `<span><b>${nf.format(a.hm)}</b> Hm ↑</span>`, a.top && a.top.ele != null && `<span>höchster Punkt <b>${nf.format(a.top.ele)} m</b></span>`
   ].filter(Boolean).join("");
@@ -2503,6 +2507,7 @@ function cardHtml(it) {
       <button class="iconbtn" type="button" data-remove aria-label="Aus der Liste entfernen" style="min-width:30px;height:30px">×</button></div>
     ${it.parts ? `<div class="note">Aus ${it.parts.length} Dateien: ${esc(it.parts.map((x) => x.file).join(", "))} · <button class="linkbtn" type="button" data-split>Wieder trennen</button></div>` : ""}
     <div class="facts">${facts || '<span class="note">Keine Zeit- oder Höhendaten im Track.</span>'}</div>
+    ${it.noTime ? `<div class="note warn">${it.dateGuess ? "Die Datei enthält keine Uhrzeiten. Das Datum stammt aus dem Suunto-Link und ist der Tag, an dem die Uhr das Training übertragen hat – bitte prüfen." : "Die Datei enthält keine Uhrzeiten, deshalb fehlen Datum und Dauer. Bitte unten bei den Details eintragen."}</div>` : ""}
     ${it.mode === "attach" ? attachHtml(it) + "</article>" : ""}${it.mode === "attach" ? "" : `
     ${sameDay(it).length ? `<div class="note warn">Am ${fmtDate(it.d)} steht schon im Gipfelbuch: ${esc(sameDay(it).join(", "))}.${it.take ? "" : " Deshalb nicht angehakt."}${(it.cands || []).length ? ' <button class="linkbtn" type="button" data-to-attach>Nur den Track dort anhängen</button>' : ""}</div>` : ""}
     <div class="note${it.lookupFailed ? " warn" : ""}" data-note>${noteHtml(it)}</div>
@@ -3485,8 +3490,14 @@ async function takeShared() {
             const r = await fetch(u, { credentials: "omit", cache: "no-store" });
             if (!r.ok) continue;
             const buf = await r.arrayBuffer(), head = new Uint8Array(buf, 0, Math.min(4000, buf.byteLength));
-            if (isFit(head)) gpx.push(new File([buf], "geteilt.fit", { type: "application/octet-stream" }));
-            else if (/<gpx[\s>]/i.test(new TextDecoder().decode(head))) gpx.push(new File([buf], "geteilt.gpx", { type: "application/gpx+xml" }));
+            let file = null;
+            if (isFit(head)) file = new File([buf], "geteilt.fit", { type: "application/octet-stream" });
+            else if (/<gpx[\s>]/i.test(new TextDecoder().decode(head))) file = new File([buf], "geteilt.gpx", { type: "application/gpx+xml" });
+            if (!file) continue;
+            // Suunto (Sports Tracker) workout keys start with the creation time: the day the watch uploaded the workout
+            const key = (/\/([0-9a-f]{24})(?:[/?#]|$)/i.exec(u) || [])[1];
+            if (key) { const ms = parseInt(key.slice(0, 8), 16) * 1000; if (ms > Date.UTC(2012, 0, 1) && ms < Date.now() + 864e5) { const d = new Date(ms), pad = (n) => String(n).padStart(2, "0"); file.gbDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; } }
+            gpx.push(file);
           } catch (e) { /* blocked by the server (no cross-site access) or offline */ }
         }
         if (!gpx.length) { gpxStatus("Die Suunto-App hat nur einen Link geschickt, den das Gipfelbuch nicht abrufen darf. Bitte in der Suunto-App stattdessen die FIT-Datei exportieren und mit dem Gipfelbuch teilen." + what(), true); return; }
