@@ -490,8 +490,8 @@ table.t td.num, table.t th.num { text-align: right; }
       </div>
       <div class="scroll"><div class="body pad">
         <label class="drop" id="drop" for="gpxFile">
-          <b>GPX-Datei wählen</b>
-          <span>Eine oder mehrere Workout-GPX, z. B. aus der Suunto-App. Am Computer auch per Drag &amp; Drop. Steht eine Tour schon im Gipfelbuch, wird nur ihr Track ergänzt.</span>
+          <b>GPX- oder FIT-Datei wählen</b>
+          <span>Eine oder mehrere Workout-Dateien (GPX oder FIT), z. B. aus der Suunto-App. Am Computer auch per Drag &amp; Drop. Steht eine Tour schon im Gipfelbuch, wird nur ihr Track ergänzt.</span>
         </label>
         <input id="gpxFile" type="file" multiple hidden>
         <div class="multi" id="multiBar" hidden>
@@ -2127,6 +2127,75 @@ function parseGpx(text) {
   const trk = byTag(doc, "trk")[0];
   return { pts, name: (trk && first(trk, "name")) || first(doc, "name"), type: (trk && first(trk, "type")) || first(doc, "type") };
 }
+// FIT (binary activity file of Suunto, Garmin & co.): reads what a track needs, i.e. positions, heights, times and the sport
+const FIT_EPOCH = 631065600000;
+const FIT_SPORT = { 1: "running", 2: "cycling", 11: "walking", 12: "cross country skiing", 13: "alpine skiing", 16: "mountaineering", 17: "hiking", 31: "rock climbing", 35: "snowshoeing" };
+const FIT_SUB = { 3: "trail", 8: "mountain biking", 37: "backcountry ski touring", 68: "climbing", 69: "climbing" };
+const isFit = (u8) => u8.length >= 12 && u8[8] === 0x2E && u8[9] === 0x46 && u8[10] === 0x49 && u8[11] === 0x54;
+function parseFit(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  if (!isFit(u8)) throw new Error("Keine gültige FIT-Datei.");
+  const hs = u8[0], end = Math.min(buf.byteLength, hs + dv.getUint32(4, true));
+  const INVALID = { 0: 0xFF, 1: 0x7F, 2: 0xFF, 3: 0x7FFF, 4: 0xFFFF, 5: 0x7FFFFFFF, 6: 0xFFFFFFFF, 10: 0, 11: 0, 12: 0, 13: 0xFF };
+  const read = (o, bt, size, le) => {
+    switch (bt & 0x1F) {
+      case 0: case 2: case 10: case 13: return size === 1 ? u8[o] : null;
+      case 1: return size === 1 ? dv.getInt8(o) : null;
+      case 3: return size === 2 ? dv.getInt16(o, le) : null;
+      case 4: case 11: return size === 2 ? dv.getUint16(o, le) : null;
+      case 5: return size === 4 ? dv.getInt32(o, le) : null;
+      case 6: case 12: return size === 4 ? dv.getUint32(o, le) : null;
+      case 7: { let n = 0; while (n < size && u8[o + n]) n++; try { return new TextDecoder().decode(u8.subarray(o, o + n)); } catch (e) { return ""; } }
+      case 8: return size === 4 ? dv.getFloat32(o, le) : null;
+      case 9: return size === 8 ? dv.getFloat64(o, le) : null;
+      default: return null;
+    }
+  };
+  const defs = {}, pts = [], sports = [], SC = 180 / 2147483648;
+  let p = hs, lastTs = null;
+  const data = (def, at, cts) => {
+    if (at + def.size > end) throw new Error("FIT-Datei unvollständig.");
+    const v = {};
+    for (const f of def.fields) { const x = read(at + f.off, f.bt, f.size, def.le); if (x != null && x !== INVALID[f.bt & 0x1F]) v[f.num] = x; }
+    if (v[253] != null) lastTs = v[253];
+    if (def.glob === 20) {
+      const ts = v[253] != null ? v[253] : cts, ok = v[0] != null && v[1] != null && valid(v[0] * SC, v[1] * SC);
+      const alt = v[78] != null ? v[78] / 5 - 500 : v[2] != null ? v[2] / 5 - 500 : null;
+      if (ok) pts.push({ lat: ok.lat, lon: ok.lon, ele: alt, t: ts != null ? FIT_EPOCH + ts * 1000 : null });
+    } else if (def.glob === 18) sports.push([v[5], v[6], ""]);
+    else if (def.glob === 12) sports.push([v[0], v[1], v[3] || ""]);
+    return at + def.size;
+  };
+  while (p < end) {
+    const h = u8[p++];
+    if (h & 0x80) { // data message with a compressed timestamp in its header
+      const def = defs[(h >> 5) & 3]; if (!def) throw new Error("FIT-Datei beschädigt.");
+      let ts = null;
+      if (lastTs != null) { const off = h & 0x1F; ts = (lastTs & ~0x1F) + off + (off < (lastTs & 0x1F) ? 0x20 : 0); lastTs = ts; }
+      p = data(def, p, ts);
+    } else if (h & 0x40) { // definition message
+      const le = u8[p + 1] === 0, glob = dv.getUint16(p + 2, le), n = u8[p + 4]; p += 5;
+      const fields = []; let size = 0;
+      for (let i = 0; i < n; i++, p += 3) { fields.push({ num: u8[p], size: u8[p + 1], bt: u8[p + 2], off: size }); size += u8[p + 1]; }
+      if (h & 0x20) { const nd = u8[p++]; for (let i = 0; i < nd; i++, p += 3) size += u8[p + 1]; }
+      defs[h & 0x0F] = { glob, le, fields, size };
+    } else {
+      const def = defs[h & 0x0F]; if (!def) throw new Error("FIT-Datei beschädigt.");
+      p = data(def, p, null);
+    }
+  }
+  const type = sports.map(([a, b, nm]) => [nm, FIT_SUB[b], FIT_SPORT[a]].filter(Boolean).join(" ")).join(" ");
+  return { pts, name: "", type };
+}
+async function parseTrackFile(f) {
+  const buf = await readFile(f);
+  return isFit(new Uint8Array(buf, 0, Math.min(12, buf.byteLength))) ? parseFit(buf) : parseGpx(new TextDecoder().decode(buf));
+}
+// a GPX or FIT file, by name, type or content (shared files often come without a proper name)
+async function isTrackFile(f) {
+  if (/\.(gpx|fit)$/i.test(f.name) || /gpx|xml|fit/i.test(f.type)) return true;
+  try { const head = new Uint8Array(await f.slice(0, 4000).arrayBuffer()); return isFit(head) || /<gpx[\s>]/i.test(new TextDecoder().decode(head)); } catch (e) { return false; }
+}
 function analyzeTrack(pts) {
   const TH = 3; // metres of hysteresis against elevation noise
   let dist = 0, gain = 0, ref = null, top = null, prev = null, t0 = null, t1 = null;
@@ -2287,12 +2356,12 @@ function autoTarget(it, cands) {
   return c ? c.t.id : "";
 }
 async function addGpxFiles(files) {
-  const gpx = files.filter((f) => /\.gpx$/i.test(f.name) || /gpx|xml/i.test(f.type));
-  if (!gpx.length) { gpxStatus(files.length ? "Bitte GPX-Dateien wählen (Endung .gpx)." : "", true); return; }
+  const gpx = []; for (const f of files) if (await isTrackFile(f)) gpx.push(f);
+  if (!gpx.length) { gpxStatus(files.length ? "Bitte GPX- oder FIT-Dateien wählen." : "", true); return; }
   gpxStatus(`Lese ${gpx.length} Datei${gpx.length > 1 ? "en" : ""} …`);
   for (const f of gpx) {
     try {
-      const { pts, name, type } = parseGpx(await readFile(f, true));
+      const { pts, name, type } = await parseTrackFile(f);
       if (pts.length < 2) throw new Error("Die Datei enthält keinen Track.");
       const a = analyzeTrack(pts);
       const it = {
@@ -3394,29 +3463,48 @@ async function takeShared() {
       const blob = await res.blob();
       let name = ""; try { name = decodeURIComponent(res.headers.get("x-name") || ""); } catch (e) { name = ""; }
       name = name || "track";
-      if (!/\.gpx$/i.test(name) && /<gpx[\s>]/i.test(await blob.slice(0, 4000).text())) name += ".gpx";
+      if (!/\.(gpx|fit)$/i.test(name)) { const head = new Uint8Array(await blob.slice(0, 4000).arrayBuffer()); if (isFit(head)) name += ".fit"; else if (/<gpx[\s>]/i.test(new TextDecoder().decode(head))) name += ".gpx"; }
       files.push(new File([blob], name, { type: blob.type || "application/octet-stream" }));
     }
-    // what arrived, in words: for when a sharing app sends something other than a GPX file
+    // what arrived, in words: for when a sharing app sends something other than a track file (tokens in links are hidden)
+    const hide = (v) => String(v).replace(/(token|key|apikey|access_token)=[^&\s]+/gi, "$1=…");
     const what = () => {
       if (!log) return "";
       const parts = log.files.map((f) => `Datei »${f.name || "ohne Namen"}« (${f.type || "Typ unbekannt"}, ${Math.round(f.size / 1024)} KB)`);
-      for (const [k, v] of Object.entries(log.fields || {})) if (v) parts.push(`${k === "text" ? "Text" : k === "title" ? "Titel" : k} »${v.slice(0, 80)}${v.length > 80 ? "…" : ""}«`);
+      for (const [k, v] of Object.entries(log.fields || {})) if (v) parts.push(`${k === "text" ? "Text" : k === "title" ? "Titel" : k} »${hide(v).slice(0, 90)}${v.length > 90 ? "…" : ""}«`);
       return parts.length ? " Angekommen: " + parts.join("; ") + "." : " Es kam gar nichts an.";
     };
-    const gpx = files.filter((f) => /\.gpx$/i.test(f.name));
+    let gpx = []; for (const f of files) if (await isTrackFile(f)) gpx.push(f);
+    // a link instead of a file (Suunto app: "GPX exportieren" shares a download link): fetch the GPX behind it
+    if (!gpx.length && log) {
+      const urls = [...new Set(Object.values(log.fields || {}).flatMap((v) => String(v).match(/https?:\/\/[^\s"'<>]+/g) || []))];
+      if (urls.length) {
+        show("gpx"); gpxStatus("Lade die GPX-Datei vom geteilten Link …");
+        for (const u of urls.slice(0, 3)) {
+          try {
+            const r = await fetch(u, { credentials: "omit", cache: "no-store" });
+            if (!r.ok) continue;
+            const buf = await r.arrayBuffer(), head = new Uint8Array(buf, 0, Math.min(4000, buf.byteLength));
+            if (isFit(head)) gpx.push(new File([buf], "geteilt.fit", { type: "application/octet-stream" }));
+            else if (/<gpx[\s>]/i.test(new TextDecoder().decode(head))) gpx.push(new File([buf], "geteilt.gpx", { type: "application/gpx+xml" }));
+          } catch (e) { /* blocked by the server (no cross-site access) or offline */ }
+        }
+        if (!gpx.length) { gpxStatus("Die Suunto-App hat nur einen Link geschickt, den das Gipfelbuch nicht abrufen darf. Bitte in der Suunto-App stattdessen die FIT-Datei exportieren und mit dem Gipfelbuch teilen." + what(), true); return; }
+        gpxStatus("");
+      }
+    }
     if (!gpx.length) {
-      if (viaShare || log) { show("gpx"); gpxStatus("Beim Teilen ist keine GPX-Datei angekommen." + what(), true); }
+      if (viaShare || log) { show("gpx"); gpxStatus("Beim Teilen ist keine GPX- oder FIT-Datei angekommen." + what(), true); }
       return;
     }
     if (state.view === "form") { toast("Geteilte GPX-Datei liegt bereit: erst das Formular speichern oder schließen, dann »GPX« öffnen."); gpxPending.push(...gpx); return; }
     show("gpx"); await addGpxFiles(gpx);
-    if (gpx.length < files.length) gpxStatus(`${files.length - gpx.length} geteilte Datei(en) waren keine GPX und wurden übergangen.`, true);
+    if (files.length && gpx.length < files.length) gpxStatus(`${files.length - gpx.length} geteilte Datei(en) waren weder GPX noch FIT und wurden übergangen.`, true);
   } catch (e) { /* sharing is a convenience; never block the app */ }
 }
 const gpxPending = [];
 $("gpxBtn").addEventListener("click", () => { if (gpxPending.length) addGpxFiles(gpxPending.splice(0)); });
-window.__gipfelbuch = { mapState: () => ({ map: mapSel.id, overlays: [...mapSel.ovl.keys()], zoom: map.getZoom(), sheet: sheet.snap, sheetH: sheet.h, allTracks: map.hasLayer(trackLayer) }), parseGpx, analyzeTrack, parseCoord, state, numIn, durIn, makeTrack, decodeLine, encodeLine, layers: () => ({ selected: selLayer.getLayers().length, allTracks: trackLayer.getLayers().length, points: tourLayer.getLayers().length, peaks: tourLayer.getLayers().filter((m) => m instanceof TriMarker).length, bucket: bucketLayer.getLayers().length, stageLines: stageLayer.getLayers().length }) };
+window.__gipfelbuch = { mapState: () => ({ map: mapSel.id, overlays: [...mapSel.ovl.keys()], zoom: map.getZoom(), sheet: sheet.snap, sheetH: sheet.h, allTracks: map.hasLayer(trackLayer) }), parseGpx, analyzeTrack, parseCoord, state, numIn, durIn, makeTrack, decodeLine, encodeLine, parseFit, guessSport, layers: () => ({ selected: selLayer.getLayers().length, allTracks: trackLayer.getLayers().length, points: tourLayer.getLayers().length, peaks: tourLayer.getLayers().filter((m) => m instanceof TriMarker).length, bucket: bucketLayer.getLayers().length, stageLines: stageLayer.getLayers().length }) };
 })();
 </script>
 </body>

@@ -14,7 +14,7 @@ self.addEventListener("fetch", (e) => {
       const put = (blob, name, type) => cache.put(`shared/${Date.now()}-${n++}`, new Response(blob, { headers: { "content-type": type || "application/octet-stream", "x-name": encodeURIComponent(name || "track") } }));
       const form = await e.request.formData();
       for (const [k, v] of form.entries()) {
-        if (typeof v === "string") { log.fields[k] = v.slice(0, 200); if (/<gpx[\s>]/i.test(v)) await put(new Blob([v], { type: "application/gpx+xml" }), "geteilt.gpx", "application/gpx+xml"); continue; }
+        if (typeof v === "string") { log.fields[k] = v.slice(0, 2000); if (/<gpx[\s>]/i.test(v)) await put(new Blob([v], { type: "application/gpx+xml" }), "geteilt.gpx", "application/gpx+xml"); continue; }
         log.files.push({ field: k, name: v.name || "", type: v.type || "", size: v.size || 0 });
         await put(v, v.name, v.type);
       }
