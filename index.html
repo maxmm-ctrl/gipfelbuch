@@ -3370,10 +3370,11 @@ applyTheme(lsGet(LS.theme));
   if (!state.token && LINK_REPO) lsSet(LS.repo, LINK_REPO);
   if (!state.token) { openSetup(false); return; }
   show("browse"); fitAll();
+  if (/[?&]shared=/.test(location.search)) toast("Geteilte Datei wird geöffnet …");
   sync(true).then((ok) => {
+    takeShared();
     if (!ok) return;
     fitAll();
-    takeShared();
     if (!mapSel.picked && startMapId() !== mapSel.id) setMap(startMapId());
     importKeys();
   });
@@ -3382,23 +3383,35 @@ applyTheme(lsGet(LS.theme));
 if (window.__gbInstallable && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 async function takeShared() {
   try {
-    const q = new URLSearchParams(location.search);
-    if (q.has("shared")) { q.delete("shared"); history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "")); }
+    const q = new URLSearchParams(location.search), viaShare = q.has("shared");
+    if (viaShare) { q.delete("shared"); history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "")); }
     if (!("caches" in window) || !state.token) return;
     const cache = await caches.open("gb-share"), reqs = await cache.keys();
-    if (!reqs.length) return;
-    const files = [];
+    let log = null; const files = [];
     for (const rq of reqs) {
       const res = await cache.match(rq); await cache.delete(rq); if (!res) continue;
+      if (/\/log\//.test(rq.url)) { try { log = await res.json(); } catch (e) { log = null; } continue; }
       const blob = await res.blob();
       let name = ""; try { name = decodeURIComponent(res.headers.get("x-name") || ""); } catch (e) { name = ""; }
       name = name || "track";
       if (!/\.gpx$/i.test(name) && /<gpx[\s>]/i.test(await blob.slice(0, 4000).text())) name += ".gpx";
-      files.push(new File([blob], name, { type: blob.type || "application/gpx+xml" }));
+      files.push(new File([blob], name, { type: blob.type || "application/octet-stream" }));
     }
-    if (!files.length) return;
-    if (state.view === "form") { toast("Geteilte GPX-Datei liegt bereit: erst das Formular speichern oder schließen, dann »GPX« öffnen."); gpxPending.push(...files); return; }
-    show("gpx"); await addGpxFiles(files);
+    // what arrived, in words: for when a sharing app sends something other than a GPX file
+    const what = () => {
+      if (!log) return "";
+      const parts = log.files.map((f) => `Datei »${f.name || "ohne Namen"}« (${f.type || "Typ unbekannt"}, ${Math.round(f.size / 1024)} KB)`);
+      for (const [k, v] of Object.entries(log.fields || {})) if (v) parts.push(`${k === "text" ? "Text" : k === "title" ? "Titel" : k} »${v.slice(0, 80)}${v.length > 80 ? "…" : ""}«`);
+      return parts.length ? " Angekommen: " + parts.join("; ") + "." : " Es kam gar nichts an.";
+    };
+    const gpx = files.filter((f) => /\.gpx$/i.test(f.name));
+    if (!gpx.length) {
+      if (viaShare || log) { show("gpx"); gpxStatus("Beim Teilen ist keine GPX-Datei angekommen." + what(), true); }
+      return;
+    }
+    if (state.view === "form") { toast("Geteilte GPX-Datei liegt bereit: erst das Formular speichern oder schließen, dann »GPX« öffnen."); gpxPending.push(...gpx); return; }
+    show("gpx"); await addGpxFiles(gpx);
+    if (gpx.length < files.length) gpxStatus(`${files.length - gpx.length} geteilte Datei(en) waren keine GPX und wurden übergangen.`, true);
   } catch (e) { /* sharing is a convenience; never block the app */ }
 }
 const gpxPending = [];

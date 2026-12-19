@@ -8,14 +8,18 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "POST" || !url.pathname.endsWith("/share-target")) return;
   e.respondWith((async () => {
     let n = 0;
+    const log = { at: new Date().toISOString(), type: e.request.headers.get("content-type") || "", fields: {}, files: [] };
     try {
-      const form = await e.request.formData();
       const cache = await caches.open(SHARE_CACHE);
-      for (const f of form.getAll("gpx")) {
-        if (!f || typeof f === "string") continue;
-        await cache.put(`shared/${Date.now()}-${n++}`, new Response(f, { headers: { "content-type": f.type || "application/octet-stream", "x-name": encodeURIComponent(f.name || "track.gpx") } }));
+      const put = (blob, name, type) => cache.put(`shared/${Date.now()}-${n++}`, new Response(blob, { headers: { "content-type": type || "application/octet-stream", "x-name": encodeURIComponent(name || "track") } }));
+      const form = await e.request.formData();
+      for (const [k, v] of form.entries()) {
+        if (typeof v === "string") { log.fields[k] = v.slice(0, 200); if (/<gpx[\s>]/i.test(v)) await put(new Blob([v], { type: "application/gpx+xml" }), "geteilt.gpx", "application/gpx+xml"); continue; }
+        log.files.push({ field: k, name: v.name || "", type: v.type || "", size: v.size || 0 });
+        await put(v, v.name, v.type);
       }
-    } catch (err) { /* nothing usable was shared */ }
-    return Response.redirect(`./?shared=${n}`, 303);
+      await cache.put("log/last", new Response(JSON.stringify(log), { headers: { "content-type": "application/json" } }));
+    } catch (err) { log.error = String(err && err.message || err); }
+    return Response.redirect(new URL(`./?shared=${n}`, self.registration.scope).href, 303);
   })());
 });

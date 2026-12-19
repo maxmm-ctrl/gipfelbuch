@@ -46,7 +46,8 @@
             "text/xml",
             "application/octet-stream",
             "text/plain",
-            ".gpx"
+            ".gpx",
+            "*/*"
           ]
         }
       ]
