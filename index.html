@@ -16,6 +16,7 @@
 // installable app (Android, Chrome, Edge): opens without browser bars. Not on iPhone/iPad, where the home-screen icon keeps the
 // address it was added from (needed for the ?repo= setup link) and already opens without bars.
 (function () { var ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  window.__gbInstallable = !ios;
   if (!ios) { var l = document.createElement("link"); l.rel = "manifest"; l.href = "manifest.webmanifest"; document.head.appendChild(l); } })();
 </script>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -3372,10 +3373,36 @@ applyTheme(lsGet(LS.theme));
   sync(true).then((ok) => {
     if (!ok) return;
     fitAll();
+    takeShared();
     if (!mapSel.picked && startMapId() !== mapSel.id) setMap(startMapId());
     importKeys();
   });
 })();
+// files shared from another app (Android: Suunto → Teilen → Gipfelbuch); the service worker keeps them until the app is connected
+if (window.__gbInstallable && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+async function takeShared() {
+  try {
+    const q = new URLSearchParams(location.search);
+    if (q.has("shared")) { q.delete("shared"); history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "")); }
+    if (!("caches" in window) || !state.token) return;
+    const cache = await caches.open("gb-share"), reqs = await cache.keys();
+    if (!reqs.length) return;
+    const files = [];
+    for (const rq of reqs) {
+      const res = await cache.match(rq); await cache.delete(rq); if (!res) continue;
+      const blob = await res.blob();
+      let name = ""; try { name = decodeURIComponent(res.headers.get("x-name") || ""); } catch (e) { name = ""; }
+      name = name || "track";
+      if (!/\.gpx$/i.test(name) && /<gpx[\s>]/i.test(await blob.slice(0, 4000).text())) name += ".gpx";
+      files.push(new File([blob], name, { type: blob.type || "application/gpx+xml" }));
+    }
+    if (!files.length) return;
+    if (state.view === "form") { toast("Geteilte GPX-Datei liegt bereit: erst das Formular speichern oder schließen, dann »GPX« öffnen."); gpxPending.push(...files); return; }
+    show("gpx"); await addGpxFiles(files);
+  } catch (e) { /* sharing is a convenience; never block the app */ }
+}
+const gpxPending = [];
+$("gpxBtn").addEventListener("click", () => { if (gpxPending.length) addGpxFiles(gpxPending.splice(0)); });
 window.__gipfelbuch = { mapState: () => ({ map: mapSel.id, overlays: [...mapSel.ovl.keys()], zoom: map.getZoom(), sheet: sheet.snap, sheetH: sheet.h, allTracks: map.hasLayer(trackLayer) }), parseGpx, analyzeTrack, parseCoord, state, numIn, durIn, makeTrack, decodeLine, encodeLine, layers: () => ({ selected: selLayer.getLayers().length, allTracks: trackLayer.getLayers().length, points: tourLayer.getLayers().length, peaks: tourLayer.getLayers().filter((m) => m instanceof TriMarker).length, bucket: bucketLayer.getLayers().length, stageLines: stageLayer.getLayers().length }) };
 })();
 </script>
