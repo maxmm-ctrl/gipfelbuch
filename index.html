@@ -12,6 +12,12 @@
 <meta name="apple-mobile-web-app-title" content="Gipfelbuch">
 <script>try { var t = localStorage.getItem("gb-theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
 <link rel="apple-touch-icon" href="icon-180.png">
+<script>
+// installable app (Android, Chrome, Edge): opens without browser bars. Not on iPhone/iPad, where the home-screen icon keeps the
+// address it was added from (needed for the ?repo= setup link) and already opens without bars.
+(function () { var ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (!ios) { var l = document.createElement("link"); l.rel = "manifest"; l.href = "manifest.webmanifest"; document.head.appendChild(l); } })();
+</script>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -3297,7 +3303,7 @@ $("exportXlsx").addEventListener("click", async () => {
 function setupRepoName() { const n = $("setupRepo").value.trim().replace(/\/$/, "").split("/").pop(); $("setupRepoName").textContent = n || "gipfelbuch-daten"; }
 function openSetup(canGoBack) {
   $("setupRepo").value = state.repo; $("setupToken").value = ""; setupRepoName();
-  const viaLink = !!LINK_REPO && !state.token && state.repo === LINK_REPO;
+  const viaLink = !state.token && state.repo !== DEFAULT_REPO && (LINK_REPO || lsGet(LS.repo) || "") === state.repo;
   $("setupLinkNote").hidden = !viaLink; $("setupSteps").hidden = viaLink;
   $("setupBack").hidden = !canGoBack; $("setupStatus").textContent = ""; $("setupStatus").classList.remove("err");
   show("setup");
@@ -3360,6 +3366,7 @@ applyTheme(lsGet(LS.theme));
   setMap(startMapId());
   try { for (const id of JSON.parse(lsGet(LS.ovl) || "[]")) setOverlay(id, true, true); } catch (e) { /* ignore */ }
   render(); setSync();
+  if (!state.token && LINK_REPO) lsSet(LS.repo, LINK_REPO);
   if (!state.token) { openSetup(false); return; }
   show("browse"); fitAll();
   sync(true).then((ok) => {
